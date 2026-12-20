@@ -1,9 +1,10 @@
 /* 名字打码 1.0.0 —— 只改显示，不动聊天记录。魔法棒 → 名字打码 */
 (() => {
 'use strict';
-const VER = '1.1.0', KEY = 'st-dama-v1';
-const DEF = { on: false, user: 'role', char: 'role', other: 'block', userTxt: '', charTxt: '', otherTxt: '', extra: [], pickUser: false, chars: [], extraOff: [], where: { name: true, body: true, avatar: false } };
-let S = load(); let busy = false, obs = null, raf = 0, rootEl = null, tapSent = null;
+const VER = '1.2.0', KEY = 'st-dama-v1';
+const DEF = { on: false, user: 'role', char: 'role', other: 'block', userTxt: '', charTxt: '', otherTxt: '', extra: [], pickUser: false, users: [], chars: [], extraOff: [], where: { name: true, body: true, avatar: false } };
+let S = load();
+try { if (S.pickUser && !(S.users || []).length) { const c0 = ctx(); if (c0 && c0.name1) S.users = [String(c0.name1).trim()]; } S.pickUser = false; } catch (e) { /* ignore */ } let busy = false, obs = null, raf = 0, rootEl = null, tapSent = null;
 function load() { try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return Object.assign({}, DEF, v || {}, { where: Object.assign({}, DEF.where, (v && v.where) || {}) }); } catch (e) { return JSON.parse(JSON.stringify(DEF)); } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
 function ctx() { try { return (window.SillyTavern && window.SillyTavern.getContext && window.SillyTavern.getContext()) || null; } catch (e) { return null; } }
@@ -31,7 +32,7 @@ function maskSpan(name, kind) {
 function targets() {
     const c = ctx() || {}; const out = [];
     const add = (n, kind) => { n = String(n || '').trim(); if (n && !out.some(x => x.n === n)) out.push({ n, kind }); };
-    if (S.pickUser) add(c.name1, 'user');
+    (S.users || []).forEach(n => add(n, 'user'));
     charNames().forEach(n => { if (picked(n, 'char')) add(n, 'char'); });
     (S.extra || []).forEach(n => { if (picked(n, 'other')) add(n, 'other'); });
     return out.sort((a, b) => len(b.n) - len(a.n));
@@ -49,9 +50,20 @@ function charNames() {
     if (!c.groupId) add(c.name2);
     return out;
 }
+// 酒馆里所有用户人设的名字（不止当前这个）
+function userNames() {
+    const c = ctx() || {}; const out = [];
+    const add = n => { n = String(n || '').trim(); if (n && out.indexOf(n) < 0) out.push(n); };
+    add(c.name1);
+    try { const pu = c.powerUserSettings || c.power_user || (window.power_user) || {}; const ps = pu.personas || {}; Object.keys(ps).forEach(k => add(ps[k])); } catch (e) { /* ignore */ }
+    try { document.querySelectorAll('#user_avatar_block .avatar-container').forEach(el => { const n = el.querySelector('.ch_name'); if (n) add(n.textContent); }); } catch (e) { /* ignore */ }
+    try { document.querySelectorAll('#chat .mes[is_user="true"]').forEach(m => add(m.getAttribute('ch_name'))); } catch (e) { /* ignore */ }
+    (S.users || []).forEach(add);
+    return out;
+}
 // 只有选中的才打码
 function picked(n, kind) {
-    if (kind === 'user') return !!S.pickUser;
+    if (kind === 'user') return (S.users || []).indexOf(n) >= 0;
     if (kind === 'char') return (S.chars || []).indexOf(n) >= 0;
     return (S.extra || []).indexOf(n) >= 0 && (S.extraOff || []).indexOf(n) < 0;
 }
@@ -130,6 +142,8 @@ body.dm-av #chat .mes .avatar img { filter: blur(7px) !important; }
 #dm-root .dm-chips { display: flex; flex-wrap: wrap; gap: 7px; }
 #dm-root .dm-chip { border: 1px solid #e3e3e3; background: #fff; color: #333; border-radius: 15px; height: 30px; padding: 0 12px; font-size: 13px; cursor: pointer; }
 #dm-root .dm-chip.on { background: #222; border-color: #222; color: #fff; }
+#dm-root .dm-chip em { font-style: normal; font-size: 11px; color: #999; margin-left: 4px; }
+#dm-root .dm-chip.on em { color: #bbb; }
 #dm-root .dm-in { display: flex; align-items: center; margin-top: 9px; background: #f3f3f3; border-radius: 10px; padding: 0 4px 0 12px; height: 38px; }
 #dm-root .dm-in input { flex: 1; min-width: 0; border: 0 !important; outline: 0; background: transparent !important; font-size: 15px; color: #222 !important; height: 36px; padding: 0 !important; margin: 0 !important; box-shadow: none !important; }
 #dm-root .dm-in button { border: 0; background: none; color: #999; width: 32px; height: 32px; font-size: 16px; cursor: pointer; padding: 0; }
@@ -164,7 +178,7 @@ function body() {
     const c = ctx() || {};
     return `<div class="dm-card"><div class="dm-row"><span>打开名字打码</span><label class="dm-sw"><input type="checkbox" class="dm-on" ${S.on ? 'checked' : ''}><i></i></label></div><div class="dm-sub">只改屏幕上显示的，聊天记录不变。关掉就恢复。</div></div>
 <div class="dm-card"><div class="dm-t">预览</div><div class="dm-pv">${preview()}</div></div>
-<div class="dm-card"><div class="dm-row"><span class="dm-t" style="margin:0">我的名字<small>${esc(c.name1 || 'user')}</small></span><label class="dm-sw"><input type="checkbox" class="dm-pu" ${S.pickUser ? 'checked' : ''}><i></i></label></div>${S.pickUser ? `<div style="margin-top:10px">${chips('user')}</div>` : ''}</div>
+<div class="dm-card"><div class="dm-t">我的名字<small>酒馆里的用户人设，点选要打码的</small></div>${userNames().length ? `<div class="dm-chips">${userNames().map(n => `<button type="button" class="dm-chip dm-pu ${picked(n, 'user') ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}${n === (c.name1 || '').trim() ? '<em>当前</em>' : ''}</button>`).join('')}</div>` : '<div class="dm-sub">还没有用户人设。</div>'}${(S.users || []).length ? `<div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('user')}` : ''}</div>
 <div class="dm-card"><div class="dm-t">角色名字<small>点选要打码的</small></div>${charNames().length ? `<div class="dm-chips">${charNames().map(n => `<button type="button" class="dm-chip dm-pc ${picked(n, 'char') ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '<div class="dm-sub">先打开一个角色的聊天。</div>'}${(S.chars || []).length ? `<div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('char')}` : ''}</div>
 <div class="dm-card"><div class="dm-t">其他名字<small>配角、昵称、外号，点名字开关</small></div><div class="dm-in"><input type="text" class="dm-new" placeholder="输入名字，点添加"><button type="button" class="dm-add">添加</button></div>${(S.extra || []).length ? `<div class="dm-tags">${S.extra.map((n, i) => `<span class="dm-tag ${picked(n, 'other') ? 'on' : ''}"><button type="button" class="dm-po" data-n="${esc(n)}">${esc(n)}</button><button type="button" class="dm-del" data-i="${i}" aria-label="删除">×</button></span>`).join('')}</div><div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('other')}` : ''}</div>
 <div class="dm-card"><div class="dm-t">打码位置</div>
@@ -188,7 +202,8 @@ function openPanel() {
     rootEl.addEventListener('click', e => {
         const t = e.target;
         if (t === rootEl || t.closest('.dm-x')) return closePanel();
-        const ch = t.closest('.dm-chip:not(.dm-pc)'); if (ch) { S[ch.dataset.kind] = ch.dataset.m; changed(); draw(); return; }
+        const pu = t.closest('.dm-pu'); if (pu) { const n = pu.dataset.n; S.users = S.users || []; const i = S.users.indexOf(n); if (i >= 0) S.users.splice(i, 1); else S.users.push(n); changed(); draw(); return; }
+        const ch = t.closest('.dm-chip:not(.dm-pc):not(.dm-pu)'); if (ch) { S[ch.dataset.kind] = ch.dataset.m; changed(); draw(); return; }
         const cl = t.closest('.dm-clr'); if (cl) { S[cl.dataset.kind + 'Txt'] = ''; changed(); draw(); return; }
         const dl = t.closest('.dm-del'); if (dl) { const n = S.extra[+dl.dataset.i]; S.extra.splice(+dl.dataset.i, 1); S.extraOff = (S.extraOff || []).filter(x => x !== n); changed(); draw(); return; }
         const pc = t.closest('.dm-pc'); if (pc) { const n = pc.dataset.n; S.chars = S.chars || []; const i = S.chars.indexOf(n); if (i >= 0) S.chars.splice(i, 1); else S.chars.push(n); changed(); draw(); return; }
@@ -198,7 +213,6 @@ function openPanel() {
     rootEl.addEventListener('change', e => {
         const t = e.target;
         if (t.classList.contains('dm-on')) { S.on = t.checked; changed(); draw(); return; }
-        if (t.classList.contains('dm-pu')) { S.pickUser = t.checked; changed(); draw(); return; }
         if (t.classList.contains('dm-w')) { S.where[t.dataset.w] = t.checked; changed(); draw(); return; }
     });
     rootEl.addEventListener('input', e => { const t = e.target; if (t.classList.contains('dm-ctxt')) { S[t.dataset.kind + 'Txt'] = t.value; save(); soon(); const pv = rootEl.querySelector('.dm-pv'); if (pv) pv.innerHTML = preview(); } });
