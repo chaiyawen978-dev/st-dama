@@ -1,8 +1,8 @@
 /* 名字打码 1.0.0 —— 只改显示，不动聊天记录。魔法棒 → 名字打码 */
 (() => {
 'use strict';
-const VER = '1.0.0', KEY = 'st-dama-v1';
-const DEF = { on: false, user: 'role', char: 'role', other: 'block', userTxt: '', charTxt: '', otherTxt: '', extra: [], where: { name: true, body: true, avatar: false } };
+const VER = '1.1.0', KEY = 'st-dama-v1';
+const DEF = { on: false, user: 'role', char: 'role', other: 'block', userTxt: '', charTxt: '', otherTxt: '', extra: [], pickUser: false, chars: [], extraOff: [], where: { name: true, body: true, avatar: false } };
 let S = load(); let busy = false, obs = null, raf = 0, rootEl = null, tapSent = null;
 function load() { try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return Object.assign({}, DEF, v || {}, { where: Object.assign({}, DEF.where, (v && v.where) || {}) }); } catch (e) { return JSON.parse(JSON.stringify(DEF)); } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
@@ -31,17 +31,29 @@ function maskSpan(name, kind) {
 function targets() {
     const c = ctx() || {}; const out = [];
     const add = (n, kind) => { n = String(n || '').trim(); if (n && !out.some(x => x.n === n)) out.push({ n, kind }); };
-    add(c.name1, 'user');
+    if (S.pickUser) add(c.name1, 'user');
+    charNames().forEach(n => { if (picked(n, 'char')) add(n, 'char'); });
+    (S.extra || []).forEach(n => { if (picked(n, 'other')) add(n, 'other'); });
+    return out.sort((a, b) => len(b.n) - len(a.n));
+}
+// 当前聊天里的角色（群聊是所有成员）
+function charNames() {
+    const c = ctx() || {}; const out = [];
+    const add = n => { n = String(n || '').trim(); if (n && out.indexOf(n) < 0) out.push(n); };
     try {
         if (c.groupId && Array.isArray(c.groups)) {
             const g = c.groups.find(x => x.id === c.groupId);
-            if (g && Array.isArray(g.members)) (c.characters || []).forEach(ch => { if (ch && g.members.indexOf(ch.avatar) >= 0) add(ch.name, 'char'); });
+            if (g && Array.isArray(g.members)) (c.characters || []).forEach(ch => { if (ch && g.members.indexOf(ch.avatar) >= 0) add(ch.name); });
         }
     } catch (e) { /* ignore */ }
-    add(c.name2, 'char');
-    (S.extra || []).forEach(n => add(n, 'other'));
-    try { document.querySelectorAll('#chat .mes').forEach(m => { const n = m.getAttribute('ch_name'); if (n) add(n, m.getAttribute('is_user') === 'true' ? 'user' : 'char'); }); } catch (e) { /* ignore */ }
-    return out.sort((a, b) => len(b.n) - len(a.n));
+    if (!c.groupId) add(c.name2);
+    return out;
+}
+// 只有选中的才打码
+function picked(n, kind) {
+    if (kind === 'user') return !!S.pickUser;
+    if (kind === 'char') return (S.chars || []).indexOf(n) >= 0;
+    return (S.extra || []).indexOf(n) >= 0 && (S.extraOff || []).indexOf(n) < 0;
 }
 function buildRe(list) {
     // 正文里：单个汉字的名字不打（会把「我」「你」这种字都盖掉）；英文名按整词
@@ -64,6 +76,7 @@ function maskName(mes) {
     if (nt.dataset.dmO == null) nt.dataset.dmO = nt.textContent;
     const name = nt.dataset.dmO.trim(); if (!name) return;
     const kind = mes.getAttribute('is_user') === 'true' ? 'user' : ((S.extra || []).indexOf(name) >= 0 ? 'other' : 'char');
+    if (!picked(name, kind)) { delete nt.dataset.dmO; return; }
     nt.innerHTML = maskSpan(name, kind);
 }
 function unmaskAll() {
@@ -122,7 +135,11 @@ body.dm-av #chat .mes .avatar img { filter: blur(7px) !important; }
 #dm-root .dm-in button { border: 0; background: none; color: #999; width: 32px; height: 32px; font-size: 16px; cursor: pointer; padding: 0; }
 #dm-root .dm-in .dm-add { width: auto; color: #222; font-size: 14px; padding: 0 10px; }
 #dm-root .dm-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
-#dm-root .dm-tag { display: inline-flex; align-items: center; height: 28px; padding: 0 4px 0 11px; border-radius: 14px; background: #f1f1f1; font-size: 13.5px; }
+#dm-root .dm-tag { display: inline-flex; align-items: center; height: 28px; padding: 0 4px 0 11px; border-radius: 14px; color: #222; background: #f1f1f1; font-size: 13.5px; }
+#dm-root .dm-tag { opacity: .45; }
+#dm-root .dm-tag.on { opacity: 1; background: #222; color: #fff; }
+#dm-root .dm-tag .dm-po { width: auto; height: 28px; color: inherit; font-size: 13.5px; padding: 0 2px 0 0; }
+#dm-root .dm-tag.on .dm-del { color: #bbb; }
 #dm-root .dm-tag button { border: 0; background: none; color: #999; width: 24px; height: 24px; font-size: 13px; cursor: pointer; padding: 0; }
 #dm-root .dm-sw { position: relative; width: 46px; height: 27px; flex: none; }
 #dm-root .dm-sw input { position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -139,17 +156,17 @@ body.dm-av #chat .mes .avatar img { filter: blur(7px) !important; }
 function addCss() { if (document.getElementById('dm-css')) return; const s = document.createElement('style'); s.id = 'dm-css'; s.textContent = CSS; document.head.appendChild(s); }
 function chips(kind) { return `<div class="dm-chips">${MODES.filter(m => !(kind === 'other' && m[0] === 'role') || true).map(([k, n]) => `<button type="button" class="dm-chip ${S[kind] === k ? 'on' : ''}" data-kind="${kind}" data-m="${k}">${k === 'role' ? '换成 ' + ROLE[kind] : n}</button>`).join('')}</div>${S[kind] === 'custom' ? `<div class="dm-in"><input type="text" class="dm-ctxt" data-kind="${kind}" placeholder="打码后显示的名字" value="${esc(S[kind + 'Txt'])}"><button type="button" class="dm-clr" data-kind="${kind}" aria-label="清空">×</button></div>` : ''}`; }
 function preview() {
-    const c = ctx() || {}; const u = (c.name1 || '').trim() || '林夏', ch = (c.name2 || '').trim() || '沈砚';
-    const sp = (n, k, w) => S.on && w ? maskSpan(n, k) : esc(n);
+    const c = ctx() || {}; const u = (c.name1 || '').trim() || '林夏', ch = charNames()[0] || '沈砚';
+    const sp = (n, k, w) => S.on && w && picked(n, k) ? maskSpan(n, k) : esc(n);
     return `<b>${sp(ch, 'char', S.where.name)}</b>：${sp(u, 'user', S.where.body)}，过来。<br><b>${sp(u, 'user', S.where.name)}</b>：${sp(ch, 'char', S.where.body)}你又凶我。`;
 }
 function body() {
     const c = ctx() || {};
     return `<div class="dm-card"><div class="dm-row"><span>打开名字打码</span><label class="dm-sw"><input type="checkbox" class="dm-on" ${S.on ? 'checked' : ''}><i></i></label></div><div class="dm-sub">只改屏幕上显示的，聊天记录不变。关掉就恢复。</div></div>
 <div class="dm-card"><div class="dm-t">预览</div><div class="dm-pv">${preview()}</div></div>
-<div class="dm-card"><div class="dm-t">我的名字<small>${esc(c.name1 || 'user')}</small></div>${chips('user')}</div>
-<div class="dm-card"><div class="dm-t">角色名字<small>${esc(c.name2 || 'char')}</small></div>${chips('char')}<div class="dm-sub">群聊里每个角色都会打码。</div></div>
-<div class="dm-card"><div class="dm-t">其他名字<small>配角、昵称、外号</small></div><div class="dm-in"><input type="text" class="dm-new" placeholder="输入名字，点添加"><button type="button" class="dm-add">添加</button></div>${(S.extra || []).length ? `<div class="dm-tags">${S.extra.map((n, i) => `<span class="dm-tag">${esc(n)}<button type="button" class="dm-del" data-i="${i}" aria-label="删除">×</button></span>`).join('')}</div>` : ''}<div style="margin-top:10px">${chips('other')}</div></div>
+<div class="dm-card"><div class="dm-row"><span class="dm-t" style="margin:0">我的名字<small>${esc(c.name1 || 'user')}</small></span><label class="dm-sw"><input type="checkbox" class="dm-pu" ${S.pickUser ? 'checked' : ''}><i></i></label></div>${S.pickUser ? `<div style="margin-top:10px">${chips('user')}</div>` : ''}</div>
+<div class="dm-card"><div class="dm-t">角色名字<small>点选要打码的</small></div>${charNames().length ? `<div class="dm-chips">${charNames().map(n => `<button type="button" class="dm-chip dm-pc ${picked(n, 'char') ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '<div class="dm-sub">先打开一个角色的聊天。</div>'}${(S.chars || []).length ? `<div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('char')}` : ''}</div>
+<div class="dm-card"><div class="dm-t">其他名字<small>配角、昵称、外号，点名字开关</small></div><div class="dm-in"><input type="text" class="dm-new" placeholder="输入名字，点添加"><button type="button" class="dm-add">添加</button></div>${(S.extra || []).length ? `<div class="dm-tags">${S.extra.map((n, i) => `<span class="dm-tag ${picked(n, 'other') ? 'on' : ''}"><button type="button" class="dm-po" data-n="${esc(n)}">${esc(n)}</button><button type="button" class="dm-del" data-i="${i}" aria-label="删除">×</button></span>`).join('')}</div><div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('other')}` : ''}</div>
 <div class="dm-card"><div class="dm-t">打码位置</div>
 <div class="dm-row"><span>发言人名字</span><label class="dm-sw"><input type="checkbox" class="dm-w" data-w="name" ${S.where.name ? 'checked' : ''}><i></i></label></div>
 <div class="dm-row"><span>正文里出现的名字</span><label class="dm-sw"><input type="checkbox" class="dm-w" data-w="body" ${S.where.body ? 'checked' : ''}><i></i></label></div>
@@ -171,14 +188,17 @@ function openPanel() {
     rootEl.addEventListener('click', e => {
         const t = e.target;
         if (t === rootEl || t.closest('.dm-x')) return closePanel();
-        const ch = t.closest('.dm-chip'); if (ch) { S[ch.dataset.kind] = ch.dataset.m; changed(); draw(); return; }
+        const ch = t.closest('.dm-chip:not(.dm-pc)'); if (ch) { S[ch.dataset.kind] = ch.dataset.m; changed(); draw(); return; }
         const cl = t.closest('.dm-clr'); if (cl) { S[cl.dataset.kind + 'Txt'] = ''; changed(); draw(); return; }
-        const dl = t.closest('.dm-del'); if (dl) { S.extra.splice(+dl.dataset.i, 1); changed(); draw(); return; }
+        const dl = t.closest('.dm-del'); if (dl) { const n = S.extra[+dl.dataset.i]; S.extra.splice(+dl.dataset.i, 1); S.extraOff = (S.extraOff || []).filter(x => x !== n); changed(); draw(); return; }
+        const pc = t.closest('.dm-pc'); if (pc) { const n = pc.dataset.n; S.chars = S.chars || []; const i = S.chars.indexOf(n); if (i >= 0) S.chars.splice(i, 1); else S.chars.push(n); changed(); draw(); return; }
+        const po = t.closest('.dm-po'); if (po) { const n = po.dataset.n; S.extraOff = S.extraOff || []; const i = S.extraOff.indexOf(n); if (i >= 0) S.extraOff.splice(i, 1); else S.extraOff.push(n); changed(); draw(); return; }
         if (t.closest('.dm-add')) { const i = rootEl.querySelector('.dm-new'); const v = (i.value || '').trim(); if (v) { v.split(/[,，、\s]+/).filter(Boolean).forEach(x => { if (S.extra.indexOf(x) < 0) S.extra.push(x); }); changed(); draw(); } return; }
     });
     rootEl.addEventListener('change', e => {
         const t = e.target;
         if (t.classList.contains('dm-on')) { S.on = t.checked; changed(); draw(); return; }
+        if (t.classList.contains('dm-pu')) { S.pickUser = t.checked; changed(); draw(); return; }
         if (t.classList.contains('dm-w')) { S.where[t.dataset.w] = t.checked; changed(); draw(); return; }
     });
     rootEl.addEventListener('input', e => { const t = e.target; if (t.classList.contains('dm-ctxt')) { S[t.dataset.kind + 'Txt'] = t.value; save(); soon(); const pv = rootEl.querySelector('.dm-pv'); if (pv) pv.innerHTML = preview(); } });
