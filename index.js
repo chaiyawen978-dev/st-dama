@@ -1,8 +1,8 @@
-/* 名字打码 1.0.0 —— 只改显示，不动聊天记录。魔法棒 → 名字打码 */
+/* 名字打码 1.3.0 —— 只改显示，不动聊天记录。魔法棒 → 名字打码 */
 (() => {
 'use strict';
-const VER = '1.2.0', KEY = 'st-dama-v1';
-const DEF = { on: false, user: 'role', char: 'role', other: 'block', userTxt: '', charTxt: '', otherTxt: '', extra: [], pickUser: false, users: [], chars: [], extraOff: [], where: { name: true, body: true, avatar: false } };
+const VER = '1.3.0', KEY = 'st-dama-v1';
+const DEF = { on: false, user: 'role', char: 'role', other: 'block', userTxt: '', charTxt: '', otherTxt: '', extra: [], pickUser: false, autoUser: true, autoChar: true, users: [], chars: [], extraOff: [], where: { name: true, body: true, avatar: false } };
 let S = load();
 try { if (S.pickUser && !(S.users || []).length) { const c0 = ctx(); if (c0 && c0.name1) S.users = [String(c0.name1).trim()]; } S.pickUser = false; } catch (e) { /* ignore */ } let busy = false, obs = null, raf = 0, rootEl = null, tapSent = null;
 function load() { try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return Object.assign({}, DEF, v || {}, { where: Object.assign({}, DEF.where, (v && v.where) || {}) }); } catch (e) { return JSON.parse(JSON.stringify(DEF)); } }
@@ -33,6 +33,7 @@ function targets() {
     const c = ctx() || {}; const out = [];
     const add = (n, kind) => { n = String(n || '').trim(); if (n && !out.some(x => x.n === n)) out.push({ n, kind }); };
     (S.users || []).forEach(n => add(n, 'user'));
+    if (S.autoUser) userNow().forEach(n => add(n, 'user'));
     charNames().forEach(n => { if (picked(n, 'char')) add(n, 'char'); });
     (S.extra || []).forEach(n => { if (picked(n, 'other')) add(n, 'other'); });
     return out.sort((a, b) => len(b.n) - len(a.n));
@@ -61,10 +62,13 @@ function userNames() {
     (S.users || []).forEach(add);
     return out;
 }
+// 当前人设 + 聊天里出现过的我方名字
+function userNow() { const c = ctx() || {}; const o = []; const a = n => { n = String(n || '').trim(); if (n && o.indexOf(n) < 0) o.push(n); }; a(c.name1); try { document.querySelectorAll('#chat .mes[is_user="true"]').forEach(m => a(m.getAttribute('ch_name'))); } catch (e) { /* ignore */ } return o; }
 // 只有选中的才打码
 function picked(n, kind) {
-    if (kind === 'user') return (S.users || []).indexOf(n) >= 0;
-    if (kind === 'char') return (S.chars || []).indexOf(n) >= 0;
+    const c = ctx() || {};
+    if (kind === 'user') return (S.users || []).indexOf(n) >= 0 || (S.autoUser && userNow().indexOf(n) >= 0);
+    if (kind === 'char') return (S.chars || []).indexOf(n) >= 0 || (S.autoChar && charNames().indexOf(n) >= 0);
     return (S.extra || []).indexOf(n) >= 0 && (S.extraOff || []).indexOf(n) < 0;
 }
 function buildRe(list) {
@@ -84,15 +88,18 @@ function maskBody(el, list, re) {
     });
 }
 function maskName(mes) {
-    const nt = mes.querySelector('.name_text'); if (!nt) return;
-    if (nt.dataset.dmO == null) nt.dataset.dmO = nt.textContent;
-    const name = nt.dataset.dmO.trim(); if (!name) return;
+    const nt = mes.querySelector('.name_text');
+    const name = String(mes.getAttribute('ch_name') || (nt && nt.textContent) || '').trim(); if (!name) return;
     const kind = mes.getAttribute('is_user') === 'true' ? 'user' : ((S.extra || []).indexOf(name) >= 0 ? 'other' : 'char');
-    if (!picked(name, kind)) { delete nt.dataset.dmO; return; }
-    nt.innerHTML = maskSpan(name, kind);
+    if (!picked(name, kind)) return;
+    // 名字可能被美化脚本放在别处：正文以外、文字正好是这个名字的地方都打
+    const w = document.createTreeWalker(mes, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.parentElement && n.parentElement.closest('.mes_text, .dm-m, .dm-nm, script, style, textarea, .mes_buttons, .extraMesButtons')) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    const hit = []; let n; while ((n = w.nextNode())) if (n.nodeValue.trim() === name) hit.push(n);
+    hit.forEach(tn => { const s = document.createElement('span'); s.className = 'dm-nm'; s.dataset.o = tn.nodeValue; s.innerHTML = maskSpan(name, kind); tn.parentNode.replaceChild(s, tn); });
 }
 function unmaskAll() {
     document.querySelectorAll('#chat .name_text[data-dm-o]').forEach(nt => { nt.textContent = nt.dataset.dmO; delete nt.dataset.dmO; });
+    document.querySelectorAll('#chat .dm-nm').forEach(s => s.parentNode.replaceChild(document.createTextNode(s.dataset.o), s));
     document.querySelectorAll('#chat .dm-wrap').forEach(w => { const t = document.createTextNode(Array.from(w.childNodes).map(c => c.nodeType === 3 ? c.nodeValue : (c.dataset && c.dataset.o != null ? c.dataset.o : c.textContent)).join('')); w.parentNode.replaceChild(t, w); });
     document.querySelectorAll('#chat .mes[data-dm]').forEach(m => m.removeAttribute('data-dm'));
 }
@@ -114,11 +121,15 @@ function apply() {
     } finally { if (obs) obs.takeRecords(); busy = false; }
     upWand();
 }
+// 兜底：每 1.5 秒看一眼，有没打上码的楼层就补
+setInterval(() => { try { if (!S.on) return; watch(); const ch = document.getElementById('chat'); if (ch && ch.querySelector('.mes:not([data-dm]):not([is_system="true"])')) soon(); } catch (e) { /* ignore */ } }, 1500);
 function soon() { if (!raf) raf = requestAnimationFrame(apply); }
 function watch() {
-    const chat = document.getElementById('chat'); if (!chat || obs) return !!obs;
+    const chat = document.getElementById('chat'); if (!chat) return false;
+    if (obs && obs._el === chat && chat.isConnected) return true;
+    if (obs) obs.disconnect();
     obs = new MutationObserver(() => { if (!busy && S.on) soon(); });
-    obs.observe(chat, { childList: true, subtree: true, characterData: true });
+    obs._el = chat; obs.observe(chat, { childList: true, subtree: true, characterData: true });
     return true;
 }
 /* ---------------- 设置页 ---------------- */
@@ -178,8 +189,9 @@ function body() {
     const c = ctx() || {};
     return `<div class="dm-card"><div class="dm-row"><span>打开名字打码</span><label class="dm-sw"><input type="checkbox" class="dm-on" ${S.on ? 'checked' : ''}><i></i></label></div><div class="dm-sub">只改屏幕上显示的，聊天记录不变。关掉就恢复。</div></div>
 <div class="dm-card"><div class="dm-t">预览</div><div class="dm-pv">${preview()}</div></div>
-<div class="dm-card"><div class="dm-t">我的名字<small>酒馆里的用户人设，点选要打码的</small></div>${userNames().length ? `<div class="dm-chips">${userNames().map(n => `<button type="button" class="dm-chip dm-pu ${picked(n, 'user') ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}${n === (c.name1 || '').trim() ? '<em>当前</em>' : ''}</button>`).join('')}</div>` : '<div class="dm-sub">还没有用户人设。</div>'}${(S.users || []).length ? `<div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('user')}` : ''}</div>
-<div class="dm-card"><div class="dm-t">角色名字<small>点选要打码的</small></div>${charNames().length ? `<div class="dm-chips">${charNames().map(n => `<button type="button" class="dm-chip dm-pc ${picked(n, 'char') ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '<div class="dm-sub">先打开一个角色的聊天。</div>'}${(S.chars || []).length ? `<div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('char')}` : ''}</div>
+<div class="dm-card"><div class="dm-row"><span>自动打码当前人设</span><label class="dm-sw"><input type="checkbox" class="dm-a" data-a="autoUser" ${S.autoUser ? 'checked' : ''}><i></i></label></div><div class="dm-row"><span>自动打码当前角色</span><label class="dm-sw"><input type="checkbox" class="dm-a" data-a="autoChar" ${S.autoChar ? 'checked' : ''}><i></i></label></div><div class="dm-sub">打开后换角色、换人设也会跟着打码，不用每次再点选。</div></div>
+<div class="dm-card"><div class="dm-t">我的名字<small>酒馆里的用户人设，点选要打码的</small></div>${userNames().length ? `<div class="dm-chips">${userNames().map(n => `<button type="button" class="dm-chip dm-pu ${(S.users || []).indexOf(n) >= 0 || (S.autoUser && n === (c.name1 || '').trim()) ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}${n === (c.name1 || '').trim() ? '<em>当前</em>' : ''}</button>`).join('')}</div>` : '<div class="dm-sub">还没有用户人设。</div>'}${(S.users || []).length || S.autoUser ? `<div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('user')}` : ''}</div>
+<div class="dm-card"><div class="dm-t">角色名字<small>点选要打码的</small></div>${charNames().length ? `<div class="dm-chips">${charNames().map(n => `<button type="button" class="dm-chip dm-pc ${picked(n, 'char') ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '<div class="dm-sub">先打开一个角色的聊天。</div>'}${(S.chars || []).length || S.autoChar ? `<div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('char')}` : ''}</div>
 <div class="dm-card"><div class="dm-t">其他名字<small>配角、昵称、外号，点名字开关</small></div><div class="dm-in"><input type="text" class="dm-new" placeholder="输入名字，点添加"><button type="button" class="dm-add">添加</button></div>${(S.extra || []).length ? `<div class="dm-tags">${S.extra.map((n, i) => `<span class="dm-tag ${picked(n, 'other') ? 'on' : ''}"><button type="button" class="dm-po" data-n="${esc(n)}">${esc(n)}</button><button type="button" class="dm-del" data-i="${i}" aria-label="删除">×</button></span>`).join('')}</div><div class="dm-t" style="margin:12px 0 8px">打码方式</div>${chips('other')}` : ''}</div>
 <div class="dm-card"><div class="dm-t">打码位置</div>
 <div class="dm-row"><span>发言人名字</span><label class="dm-sw"><input type="checkbox" class="dm-w" data-w="name" ${S.where.name ? 'checked' : ''}><i></i></label></div>
@@ -213,6 +225,7 @@ function openPanel() {
     rootEl.addEventListener('change', e => {
         const t = e.target;
         if (t.classList.contains('dm-on')) { S.on = t.checked; changed(); draw(); return; }
+        if (t.classList.contains('dm-a')) { S[t.dataset.a] = t.checked; changed(); draw(); return; }
         if (t.classList.contains('dm-w')) { S.where[t.dataset.w] = t.checked; changed(); draw(); return; }
     });
     rootEl.addEventListener('input', e => { const t = e.target; if (t.classList.contains('dm-ctxt')) { S[t.dataset.kind + 'Txt'] = t.value; save(); soon(); const pv = rootEl.querySelector('.dm-pv'); if (pv) pv.innerHTML = preview(); } });
